@@ -16,13 +16,13 @@ Bước này giúp liên kết câu hỏi của người dùng với cấu trúc
 
 ### Đầu vào (Inputs)
 * **User Query:** Câu truy vấn ngôn ngữ tự nhiên của người dùng.
-* **Schema:** Cấu trúc cơ sở dữ liệu, từ kết quả search metadata + bản summary (ngắn/dài) của LLM từ bước Database Profiling + description của các field trong bảng metadata.
+* **Schema:** Cấu trúc cơ sở dữ liệu, từ kết quả search metadata và LSH (ra các field thành focused schema), cùng với bản summary (ngắn) của LLM từ bước Database Profiling + description của các field trong bảng metadata.
 
 ### Luồng xử lý (Flow)
 *Lưu ý: LLM sẽ có tối đa `k` lần retry cho quy trình này.*
 
 1. **Tạo Draft SQL:** Đưa Schema và User Query vào LLM để tạo ra một câu SQL nháp (Draft SQL).
-2. **Trích xuất và Đối chiếu Literals:**
+2. **Tìm các cột + bảng liên quan**
    * Trích xuất các **'literal'** (tên riêng, giá trị cụ thể, v.v.) từ câu Draft SQL.
    * Sử dụng thuật toán **LSH (Locally-Sensitive Hashing)** để tìm kiếm các giá trị literal này trong database.
    * Xác định chính xác giá trị này đang nằm ở cột nào và thuộc bảng nào.
@@ -31,6 +31,8 @@ Bước này giúp liên kết câu hỏi của người dùng với cấu trúc
    * **Điều kiện dừng:** Nếu tất cả các literal đã match thành công vào các fields trong câu draft, vòng lặp sẽ dừng. Nếu chưa, tiếp tục loop lại quy trình (trong giới hạn `k` lần).
 4. **Đầu ra (Output):** Trả về danh sách các fields (gọi là `fieldsQ`) được tham chiếu (reference) trong câu Draft SQL đã qua chỉnh sửa.
 
+**Fallback**: Nếu sau `k` lượt retry mà vẫn chưa xong, thì trả về list `fieldsQ` ở đợt chạy cuối cùng (maximize recall).
+
 ---
 
 ## c. FINAL FLOW (Quy trình End-to-End)
@@ -38,7 +40,7 @@ Quy trình tổng thể khi hệ thống xử lý một truy vấn thực tế.
 
 1. **Tiếp nhận Query:** Nhận User Query đầu vào.
 2. **Chạy Schema Linking:** Thực thi luồng Schema Linking (ở Phần 2) để lấy ra danh sách các trường liên quan (`fieldsQ`).
-3. **Truy xuất Profiling Summary:** Lấy ra các bản tóm tắt (từ bước Database Profiling ở Phần 1) tương ứng cho từng field nằm trong danh sách `fieldsQ`.
+3. **Truy xuất Profiling Summary:** Lấy ra các bản tóm tắt (dài) (từ bước Database Profiling ở Phần 1) tương ứng cho từng field nằm trong danh sách `fieldsQ`.
 4. **Tạo Final SQL:** Kết hợp **User Query**, **DB Profiling Summary** của các fields liên quan, và **Output Schema Linking**. Đưa toàn bộ ngữ cảnh này vào LLM để sinh ra câu **SQL Final** chuẩn xác nhất.
 
 ---
@@ -148,7 +150,7 @@ LLM được cấp quyền truy cập các công cụ sau để chủ động t�
 | :--- | :--- |
 | `explore_schema` | Khai phá dữ liệu trực tiếp trên DB gốc. Dùng để xem cấu trúc bảng (schema) hoặc truy vấn thử để xem dữ liệu thực tế (sample data). |
 | `retrieve_schema` | Thực hiện tìm kiếm ngữ nghĩa (Semantic Search) trên bảng Metadata để tìm các bảng/trường liên quan. |
-| `verify_schema` | Viết SQL thử nghiệm để kiểm tra xem thông tin trong Scratchpad có đủ để trả lời câu hỏi của người dùng hay chưa. |
+| `verify_schema` | Viết SQL thử nghiệm để kiểm tra xem thông tin trong Scratchpad có đủ để trả lời câu hỏi của người dùng hay chưa. LLM chỉ được phép gen ra SQL dựa trên thông tin trong Scratchpad |
 | `add_schema` | Cập nhật, ghi chép các thông tin schema đã xác minh vào Scratchpad. |
 
 ---
@@ -193,6 +195,9 @@ Tách task ra thành 3 agent:
 ### Cơ chế CoTF (Chain of Thoughts and Facts)
 - Mỗi thought cần phải có 1 tool_call ngay sau đấy, để verify từng thought (kết quả ra sao, thought có ok không)
 - Truyền toàn bộ string CoTF vào LLM ở mỗi turn
+
+---
+
 
 
 
